@@ -105,6 +105,7 @@ fn tilted_strut_radius_and_droop_match_the_surface_plane() {
             let (wheel, handle, bodies, colliders, query, normal) = road_fixture(grade, 0.18, true, compression);
             let hit = cast_wheel_ground(&wheel, &bodies[handle], &query, &bodies, &colliders,
                 handle, InteractionGroups::all()).expect("a tilted tire at full droop still reaches its support");
+            assert!((hit.hit_point-hit.origin).norm() <= wheel.ground_ray_length());
             assert!((hit.compression-compression).abs() < 1.0e-5,
                 "slope must not add fictitious travel: expected {compression}, got {}", hit.compression);
             let center = hit.origin + bodies[handle].rotation() * -Vector::y() * (wheel.full_droop_length()-hit.compression);

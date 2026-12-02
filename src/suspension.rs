@@ -68,6 +68,13 @@ impl Wheel {
     pub fn full_droop_length(&self) -> Real {
         self.rest_length + self.max_length
     }
+
+    /// Bounded ray reach shared by contact sensing and diagnostic drawings.
+    /// The actual hit is still checked against full droop at its measured angle.
+    #[inline]
+    pub fn ground_ray_length(&self) -> Real {
+        self.full_droop_length() + self.radius / MIN_GROUND_ALIGNMENT + CONTACT_EPSILON
+    }
 }
 
 /// Geometry and spring settings for a single raycast wheel.
@@ -270,7 +277,7 @@ pub fn cast_wheel_ground(
         &Ray::new(origin, dir),
         // The radius is measured normal to the road, not along a tilted strut.
         // Search the bounded worst-case reach, then validate the actual angle.
-        full_droop + wheel.radius / MIN_GROUND_ALIGNMENT + CONTACT_EPSILON,
+        wheel.ground_ray_length(),
         true,
         filter,
     )?;
