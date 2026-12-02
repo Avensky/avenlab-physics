@@ -31,7 +31,7 @@
 
 // use rapier3d::prelude::Real;
 // use crate::physics::Wheel;
-use crate::tire::types::{ContactPatch, ControlInput, SolveContext, Vec3, v_add, v_scale};
+use crate::tire::types::{ContactPatch, ControlInput, SolveContext, Vec3, v_add, v_dot, v_scale};
 
 // ====================================================================
 // Result of longitudinal solve
@@ -61,16 +61,6 @@ pub fn solve_longitudinal(
     //  Longitudinal friction capacity (impulse domain)
     // =========================================================
     let j_cap = (patch.mu_long * patch.normal_force * dt).max(1e-6);
-
-    // =========================================================
-    //  Forward projection helper (XZ plane)
-    // =========================================================
-    let fwd_xz = {
-        let fx = patch.forward[0];
-        let fz = patch.forward[2];
-        let len = (fx * fx + fz * fz).sqrt().max(1e-6);
-        [fx / len, 0.0, fz / len]
-    };
 
     // =========================================================
     //  ENGINE (drive wheels only)  -> along +forward
@@ -140,8 +130,8 @@ pub fn solve_longitudinal(
     // Compute longitudinal usage (projection onto forward)
     // This is what ABS/TCS + solve.rs ellipse should measure.
     // =========================================================
-    let engine_jx = (engine_impulse[0] * fwd_xz[0] + engine_impulse[2] * fwd_xz[2]).abs();
-    let brake_jx = (brake_impulse[0] * fwd_xz[0] + brake_impulse[2] * fwd_xz[2]).abs();
+    let engine_jx = v_dot(engine_impulse, patch.forward).abs();
+    let brake_jx = v_dot(brake_impulse, patch.forward).abs();
 
     // =========================================================
     // TCS (traction control based on longitudinal usage)

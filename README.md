@@ -39,6 +39,12 @@ geometry, UI labels, and telemetry transport are application decisions.
 - The spring rate is static wheel load divided by static sag. Damping uses the
   quarter-car estimate `c = 2ζ√(k m)`. Contact support is bounded before anti-roll
   transfer. The tire solver limits combined demand with a friction ellipse.
+- Road contacts use the measured surface normal. Strut travel accounts for the
+  tire radius on a tilted plane, and damping measures road-normal motion rather
+  than vertical climbing speed. Steering, drive, braking, ABS, TCS and the shared
+  friction budget all use that same three-dimensional tangent frame. This is a
+  raycast wheel model; it does not simulate a deforming tire or moving-platform
+  relative suspension motion.
 - Each tire heats with speed, scrub, and braking under load and cools toward
   ambient temperature. At constant modeled volume, absolute pressure scales with
   Kelvin temperature. The model reports degrees Celsius and gauge PSI, with a

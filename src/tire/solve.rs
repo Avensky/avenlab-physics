@@ -8,7 +8,7 @@
 use crate::tire::brush_lite::{BrushLiteConfig, solve_brush_lite};
 use crate::tire::longitudinal::solve_longitudinal;
 use crate::tire::state::update_tire_state;
-use crate::tire::types::{ContactPatch, ControlInput, Impulse, SolveContext, v_mag, v_scale};
+use crate::tire::types::{ContactPatch, ControlInput, Impulse, SolveContext, v_dot, v_mag, v_scale};
 
 // Reserved experiment; not instantiated or consumed by the active solve.
 #[derive(Clone, Copy, Debug)]
@@ -76,18 +76,9 @@ pub fn solve_step(
         let jx_cap = (patch.mu_long * patch.normal_force * ctx.dt).max(1e-6);
         let jy_cap = (patch.mu_lat * patch.normal_force * ctx.dt).max(1e-6);
 
-        let fwd_xz_len = (patch.forward[0] * patch.forward[0]
-            + patch.forward[2] * patch.forward[2])
-            .sqrt()
-            .max(1e-6);
-        let fwd_xz = [
-            patch.forward[0] / fwd_xz_len,
-            0.0,
-            patch.forward[2] / fwd_xz_len,
-        ];
-
-        // longitudinal demand measured along forward
-        let jx = (long.impulse[0] * fwd_xz[0] + long.impulse[2] * fwd_xz[2]).abs();
+        // Measure demand in the same 3D road frame used to apply it. Flattening
+        // this axis to XZ undercounts uphill demand and changes ABS/TCS/grip.
+        let jx = v_dot(long.impulse, patch.forward).abs();
         let nx = jx / jx_cap;
 
         // lateral is fine as magnitude (since lat is aligned with side already)
