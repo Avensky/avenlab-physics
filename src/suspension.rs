@@ -19,8 +19,8 @@
 //
 // Notes:
 // - This file does NOT apply impulses. It only measures/constructs contact data.
-// - Ray intersection normals reject unusable surfaces. The model uses vertical
-//   support for accepted contacts, including on slopes.
+// - Accepted contacts keep the measured road normal. Suspension travel follows
+//   the chassis strut; tire impulses remain in the road's tangent plane.
 // ==============================================================================
 
 use crate::tire::kinematics::{point_velocity, slip_components, wheel_basis_world};
@@ -29,6 +29,7 @@ use crate::tire::{WheelId, state::TireState, thermal::TireThermal};
 use rapier3d::prelude::*;
 // Raycast reach tolerance in meters; extends only the ray maximum distance.
 pub const CONTACT_EPSILON: Real = 0.005;
+const MIN_GROUND_ALIGNMENT: Real = 0.35;
 
 #[derive(Clone, Debug)]
 pub struct Wheel {
@@ -118,7 +119,7 @@ impl Wheel {
     }
 }
 
-/// A wheel's resolved vertical support load in newtons.
+/// A wheel's resolved road-normal support load in newtons.
 #[derive(Clone, Copy, Debug)]
 pub struct WheelLoad {
     pub normal_force_n: f32,
@@ -267,25 +268,31 @@ pub fn cast_wheel_ground(
         bodies,
         colliders,
         &Ray::new(origin, dir),
-        full_droop + wheel.radius + CONTACT_EPSILON,
+        // The radius is measured normal to the road, not along a tilted strut.
+        // Search the bounded worst-case reach, then validate the actual angle.
+        full_droop + wheel.radius / MIN_GROUND_ALIGNMENT + CONTACT_EPSILON,
         true,
         filter,
     )?;
     let toi = hit.time_of_impact;
-    if toi <= CONTACT_EPSILON || hit.normal.y < 0.35 || -dir.dot(&hit.normal) < 0.35 {
+    let alignment = -dir.dot(&hit.normal);
+    if toi <= CONTACT_EPSILON || hit.normal.y < MIN_GROUND_ALIGNMENT || alignment < MIN_GROUND_ALIGNMENT {
         // A ray starting inside a collider is not a usable suspension contact.
         return None;
     }
-    // Preserve the existing vertical load model while measuring travel along the axle hardpoint.
-    let length = toi - wheel.radius;
+    // A spherical ray-wheel surrogate touches the plane when its center is a
+    // radius from it. Subtract radius / cos(strut, normal), exactly once.
+    let length = toi - wheel.radius / alignment;
+    if length > full_droop + CONTACT_EPSILON {
+        return None;
+    }
     let suspension_length = length.clamp(0.0, full_droop);
-    // ray distance includes the radius; subtract it once to get mount-to-center
-    // length. Spring compression is measured from ZERO-LOAD full droop.
+    // Spring compression is measured from ZERO-LOAD full droop.
     let compression = (full_droop - suspension_length).clamp(0.0, wheel.max_length);
     Some(WheelGroundHit {
         origin,
         hit_point: origin + dir * toi,
-        ground_normal: Vector::y(),
+        ground_normal: hit.normal,
         surface_normal: hit.normal,
         overtravel: (wheel.rest_length - length).max(0.0),
         compression,
@@ -330,14 +337,18 @@ pub fn build_suspension_contact(
     let point_vel = point_velocity(linvel, angvel, com, hit_point);
     // The damper follows the mount, while the tire follows the contact point.
     // These two velocities represent different mechanics; do not combine them.
-    let suspension_vel = point_velocity(linvel, angvel, com, origin).dot(&ground_n) as f32;
+    let alignment = (rot * Vector::y()).dot(&ground_n).max(MIN_GROUND_ALIGNMENT);
+    // Driving tangent to an incline is not spring rebound. Convert the mount's
+    // road-normal velocity to strut travel; world-Y damping erased support and
+    // steering as an uphill car gained speed.
+    let suspension_vel = point_velocity(linvel, angvel, com, origin).dot(&ground_n) / alignment;
 
     let normal_force = compute_suspension_force(
         compression,
         suspension_vel,
         wheel.stiffness as f32,
         wheel.damping as f32,
-    );
+    ) / alignment;
 
     // Pre-transfer impact guard. Do not clip again after ARB redistribution:
     // doing so would discard axle support when the outside tire takes load.
@@ -345,7 +356,7 @@ pub fn build_suspension_contact(
     let max_nf = fz_ref * 2.2;
     let bump_stop = if hit.overtravel > 0.04 && suspension_vel < -2.0 {
         // The rubber stop acts only at full compression, including on hard landings.
-        (hit.overtravel.powi(2) / 0.1 * wheel.stiffness).min(0.5 * fz_ref)
+        (hit.overtravel.powi(2) / 0.1 * wheel.stiffness / alignment).min(0.5 * fz_ref)
     } else {
         0.0
     };
