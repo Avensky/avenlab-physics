@@ -129,3 +129,21 @@ fn real_motion_toward_and_away_from_a_slope_still_changes_damping() {
     }
     assert!(loads[0]>loads[1] && loads[1]>loads[2]);
 }
+
+
+#[test]
+fn supporting_collider_is_the_surface_under_the_wheel() {
+    use avenlab_physics::suspension::build_suspension_contact_with_collider;
+    let (wheel, handle, bodies, mut colliders, mut query, _) = road_fixture(0.0, 0.0, false, 0.065);
+    let top = colliders.insert(ColliderBuilder::cuboid(10.0, 0.01, 10.0)
+        .translation(vector![0.0, 0.03, 0.0]));
+    colliders.insert(ColliderBuilder::cuboid(10.0, 0.01, 10.0)
+        .translation(vector![0.0, 0.08, 0.0]).sensor(true));
+    query.update(&colliders);
+    let (support, contact) = build_suspension_contact_with_collider(
+        &wheel, &SteeringState::default(), &bodies[handle], &query, &bodies,
+        &colliders, handle, 3_140.0, InteractionGroups::all(),
+    ).unwrap();
+    assert_eq!(support, top);
+    assert!((contact.hit_point.y - 0.04).abs() < 1.0e-5);
+}

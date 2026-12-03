@@ -250,6 +250,19 @@ pub fn cast_wheel_ground(
     handle: RigidBodyHandle,
     fallback_groups: InteractionGroups,
 ) -> Option<WheelGroundHit> {
+    cast_wheel_support(wheel, body, query, bodies, colliders, handle, fallback_groups)
+        .map(|(_, hit)| hit)
+}
+
+fn cast_wheel_support(
+    wheel: &Wheel,
+    body: &RigidBody,
+    query: &QueryPipeline,
+    bodies: &RigidBodySet,
+    colliders: &ColliderSet,
+    handle: RigidBodyHandle,
+    fallback_groups: InteractionGroups,
+) -> Option<(ColliderHandle, WheelGroundHit)> {
     // Wheel.offset is a mount, transformed once from body space to world space.
     let origin = body.position() * wheel.offset;
     // Suspension travel is along the chassis strut. An inverted wheel cannot
@@ -271,7 +284,7 @@ pub fn cast_wheel_ground(
         .groups(groups)
         .exclude_rigid_body(handle)
         .exclude_sensors();
-    let (_, hit) = query.cast_ray_and_get_normal(
+    let (collider, hit) = query.cast_ray_and_get_normal(
         bodies,
         colliders,
         &Ray::new(origin, dir),
@@ -296,7 +309,7 @@ pub fn cast_wheel_ground(
     let suspension_length = length.clamp(0.0, full_droop);
     // Spring compression is measured from ZERO-LOAD full droop.
     let compression = (full_droop - suspension_length).clamp(0.0, wheel.max_length);
-    Some(WheelGroundHit {
+    Some((collider, WheelGroundHit {
         origin,
         hit_point: origin + dir * toi,
         ground_normal: hit.normal,
@@ -304,7 +317,7 @@ pub fn cast_wheel_ground(
         overtravel: (wheel.rest_length - length).max(0.0),
         compression,
         compression_ratio: compression / wheel.max_length.max(1.0e-6),
-    })
+    }))
 }
 
 pub fn build_suspension_contact(
@@ -318,10 +331,27 @@ pub fn build_suspension_contact(
     fz_ref: f32,
     fallback_groups: InteractionGroups,
 ) -> Option<SuspensionContact> {
+    build_suspension_contact_with_collider(
+        wheel, steering, body_ro, query, bodies, colliders, handle, fz_ref, fallback_groups,
+    ).map(|(_, contact)| contact)
+}
+
+/// Returns the exact supporting collider alongside the contact from the same suspension ray.
+pub fn build_suspension_contact_with_collider(
+    wheel: &Wheel,
+    steering: &SteeringState,
+    body_ro: &RigidBody,
+    query: &QueryPipeline,
+    bodies: &RigidBodySet,
+    colliders: &ColliderSet,
+    handle: RigidBodyHandle,
+    fz_ref: f32,
+    fallback_groups: InteractionGroups,
+) -> Option<(ColliderHandle, SuspensionContact)> {
     let pos = body_ro.position();
     let rot = pos.rotation;
 
-    let hit = cast_wheel_ground(
+    let (collider, hit) = cast_wheel_support(
         wheel,
         body_ro,
         query,
@@ -376,7 +406,7 @@ pub fn build_suspension_contact(
 
     let (v_long, v_lat) = slip_components(point_vel, forward, side);
 
-    Some(SuspensionContact {
+    Some((collider, SuspensionContact {
         hit_point,
         apply_point: hit_point,
         ground_normal: ground_n,
@@ -389,8 +419,8 @@ pub fn build_suspension_contact(
         v_long: v_long as f32,
         v_lat: v_lat as f32,
         grounded: true,
-        point_vel: point_vel,
-    })
+        point_vel,
+    }))
 }
 
 #[cfg(test)]
