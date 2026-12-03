@@ -21,7 +21,7 @@ traction-control activity, and the solved contact impulse.
 
 | Owner | Responsibility |
 | --- | --- |
-| **`avenlab-physics`** | Chassis mass and ride geometry. Raycast suspension, spring and damper forces, anti-roll load transfer, Ackermann steering, combined-slip tires, ABS, traction control, and tire heat and pressure. Drivetrain gearing, torque, resistance, fuel, heat, and mechanical wear. Tracked drive and simplified hull forces. |
+| **`avenlab-physics`** | Chassis mass and ride geometry. Raycast suspension, spring and damper forces, anti-roll load transfer, Ackermann steering, combined-slip tires, ABS, traction control, and tire heat and pressure. Drivetrain gearing, torque, resistance, fuel, heat, and mechanical wear. Tracked drive and six-point displacement hulls. |
 | **AvenLab server** | Rapier world and tick scheduling, map and vehicle presets, collision policy, spawning and respawning, driver input routing, multiplayer, abilities, damage and repair rules, refueling and boost reserves, and the wire format. Passes effective commands and modifiers to the models and applies their forces once per substep. |
 | **Game UI and research tools** | Draw load bars, tire temperatures, pressure, skid marks and other readouts. Research owns telemetry capture, replay, and calibration against measurements. |
 
@@ -57,6 +57,14 @@ combined grip, and selection of the supporting collider beneath a sensor.
 The [Avensky integration PR](https://github.com/Avensky/Avensky/pull/276)
 records the four-second launch comparisons on pavement, sand, and mud.
 
+## Displacement hulls
+
+Version 0.1.3 adds `watercraft::displacement_forces` for displacement boats. Supply a Rapier body, rated mass/thrust/speed, half-beam, half-length, design draft and the local waterline. The hull's bow points along +Z. The callback returns water height and world-space water velocity at each sample. Return `None` outside authored water.
+
+Six keel samples share displacement across port and starboard at the bow, midships and stern. At design draft in level, still water the total lift balances the configured weight. Each wet sample uses its velocity relative to the water for damping and drag. The immersed stern samples supply propulsive force and a flow-dependent rudder. Positive helm turns to port while moving ahead and reverses in sternway. Brake adds surge drag.
+
+Pass the magnitude of downward gravity in m/s². Apply the returned world force and moment about the body's center of mass as impulses multiplied by the substep duration exactly once. Rapier supplies gravity and resolves contact with the bottom and quay. The older `apply_hull_forces` entry point remains available to single-surface callers. Run `cargo test --test displacement_hull` for equilibrium, partial immersion, restoring moments, current and helm coverage.
+
 ## Model and units
 
 - Distance is in meters, mass in kilograms, time in seconds, force in newtons,
@@ -77,7 +85,7 @@ records the four-second launch comparisons on pavement, sand, and mud.
 - Grounded wheel RPM in this model follows chassis motion. The ABS and traction
   controls use force demand and available contact grip. The raycast tire model
   approximates real tire behavior and does not integrate separate wheel rotational
-  inertia. Hull lift is a spring-damper approximation around a water surface.
+  inertia.
 
 ## First release scope
 
