@@ -1,4 +1,6 @@
-//! Lumped hull buoyancy, hydrodynamic drag, thrust and rudder forces.
+//! Hull buoyancy, hydrodynamic drag, thrust and rudder forces.
+mod displacement;
+pub use displacement::{displacement_forces, Helm, HullForces, HullGeometry, WaterSample};
 use rapier3d::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
