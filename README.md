@@ -32,6 +32,31 @@ post-anti-roll normal load for both the friction budget and the load bar. A
 caller can read that load in newtons and choose a visual full-scale load. Colors,
 geometry, UI labels, and telemetry transport are application decisions.
 
+## Wheel contacts on slopes and loose ground
+
+Version 0.1.1 measures damping along the road normal and projects tire forces
+onto the contact plane. A wheel traveling steadily up a smooth incline keeps
+its steering load. Moving toward or away from that incline still changes the
+damper force.
+
+Version 0.1.2 adds `suspension::build_suspension_contact_with_collider`.
+It takes the same arguments as `build_suspension_contact` and returns
+`Option<(ColliderHandle, SuspensionContact)>`. The handle identifies the
+support selected by the existing wheel ray. Callers that need only contact
+geometry and load can keep using `build_suspension_contact`.
+
+For material-dependent handling, look up each wheel's supporting collider in
+the Rapier `ColliderSet`. Avensky reads its surface tag, then uses the vehicle's
+tire fitment to scale longitudinal and lateral grip after anti-roll load
+transfer. It also applies rolling resistance along the wheel's road tangent.
+This lets two wheels run on pavement while the other two run on sand. The
+game owns the sand and mud coefficients and the factory tire choices.
+
+Run `cargo test --test slope_contact` to check uphill and banked contact,
+combined grip, and selection of the supporting collider beneath a sensor.
+The [Avensky integration PR](https://github.com/Avensky/Avensky/pull/276)
+records the four-second launch comparisons on pavement, sand, and mud.
+
 ## Model and units
 
 - Distance is in meters, mass in kilograms, time in seconds, force in newtons,
