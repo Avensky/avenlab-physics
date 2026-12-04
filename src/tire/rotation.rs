@@ -22,6 +22,7 @@ impl Rotor {
         ctx: &SolveContext,
         ctrl: &ControlInput,
         p: &ContactPatch,
+        axle_drive: Option<f32>,
     ) -> Option<f32> {
         if !p.drive
             || !p.grounded
@@ -40,7 +41,7 @@ impl Rotor {
         // Opposing torque (a reversal) still has full authority.
         let slip = self.slip_speed(radius);
         let overspeed = (slip * drive.signum()).max(0.);
-        let drive = drive / (1. + overspeed / 8.);
+        let drive = axle_drive.unwrap_or(drive / (1. + overspeed / 8.));
         // A direction change first winds down the spinning wheel. No residual
         // drive survives a lift beyond the wheel's stored angular momentum.
         Some(drive * ctx.dt + slip * Self::EFFECTIVE_MASS)

@@ -92,7 +92,24 @@ Pass the magnitude of downward gravity in m/s². Apply the returned world force 
   at 35 m/s. Contact loss,
   braking and active TCS mode discard stored excess. ABS and TCS still use
   force demand. The original `solve_step` retains its rolling constraint.
-  This model has no coupling between wheels or differential tuning.
+  Callers using this entry point retain independent wheel behavior.
+
+## Axle coupling (0.1.5)
+
+Use `tire::solve::solve_axle` with the same rotor array, radii and contacts.
+`Differential::Open` uses mean excess shaft speed for drive falloff and
+requests equal torque at both wheels. `LimitedSlip { preload_nm, power_lock }`
+can transfer up to the preload plus a fraction of per-side drive torque
+when one tire reaches its contact budget and the other has grip left.
+The bound applies in reverse too. Normal cornering speed differences alone
+never trigger transfer. The final combined friction ellipse still applies.
+
+This is a simplified powered differential for matched radii on each axle.
+Missing or lightly loaded partners, braking and handbrake inputs use the
+independent path. There is no coast lock, airborne traction assist, center
+differential or clutch wear. Per-wheel TCS still limits delivered force.
+Use `cargo test --offline axle_bias` after fetching dependencies to reproduce
+the split-grip, contact ordering, reverse and cornering checks.
 
 ## First release scope
 

@@ -6,6 +6,7 @@
 // braking dive, launch squat, yaw and roll without applying a second torque.
 
 use crate::tire::brush_lite::{BrushLiteConfig, solve_brush_lite};
+use crate::tire::differential::Differential;
 use crate::tire::longitudinal::solve_longitudinal;
 use crate::tire::rotation::Rotor;
 use crate::tire::state::update_tire_state;
@@ -55,7 +56,27 @@ pub fn solve_rotating(
     radii: [f32; 4],
     rotors: &mut [Rotor; 4],
 ) -> TireForces {
+    solve_axle(
+        ctx,
+        ctrl,
+        contacts,
+        radii,
+        rotors,
+        Differential::Independent,
+    )
+}
+
+/// Apply axle coupling before the per-wheel friction ellipse and rotor update.
+pub fn solve_axle(
+    ctx: &SolveContext,
+    ctrl: &ControlInput,
+    contacts: &mut [ContactPatch],
+    radii: [f32; 4],
+    rotors: &mut [Rotor; 4],
+    differential: Differential,
+) -> TireForces {
     let previous = std::mem::take(rotors);
+    let drive = differential.drive(ctx, ctrl, contacts, radii, &previous);
     let mut impulses = Vec::with_capacity(contacts.len());
 
     let brush_cfg = BrushLiteConfig::default();
@@ -79,7 +100,7 @@ pub fn solve_rotating(
 
         // Longitudinal impulse (engine + brake)
         let i = patch.wheel.index();
-        let request = previous[i].request(radii[i], ctx, ctrl, patch);
+        let request = previous[i].request(radii[i], ctx, ctrl, patch, drive[i]);
         let long = if let Some(j) = request {
             // Feed the stored impulse through the same contact limits once.
             let wheel_ctx = SolveContext {
@@ -89,6 +110,18 @@ pub fn solve_rotating(
             };
             let input = ControlInput {
                 throttle: j.signum(),
+                ..*ctrl
+            };
+            solve_longitudinal(&wheel_ctx, &input, patch, brake_share)
+        } else if let Some(force) = drive[i] {
+            // TCS still clamps the redistributed demand on each contact.
+            let wheel_ctx = SolveContext {
+                engine_force: force.abs(),
+                driven_wheels: 1.,
+                ..*ctx
+            };
+            let input = ControlInput {
+                throttle: force.signum(),
                 ..*ctrl
             };
             solve_longitudinal(&wheel_ctx, &input, patch, brake_share)

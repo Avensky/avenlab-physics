@@ -212,6 +212,67 @@ mod tests {
     }
 
     #[test]
+    fn axle_bias_preserves_drive_and_free_cornering_in_both_directions() {
+        use crate::tire::{differential::Differential, rotation::Rotor, solve::solve_axle};
+        let lsd = Differential::LimitedSlip {
+            preload_nm: 30.,
+            power_lock: 0.2,
+        };
+        for tcs_enabled in [false, true] {
+            let ctx = SolveContext {
+                engine_force: 4000.,
+                tcs_enabled,
+                ..context()
+            };
+            for sign in [-1., 1.] {
+                let input = ControlInput {
+                    throttle: sign,
+                    ..Default::default()
+                };
+                let a = ContactPatch {
+                    drive: true,
+                    brake: 0.,
+                    normal_force: 4000.,
+                    mu_long: 1.,
+                    ..patch(5. * sign)
+                };
+                let b = ContactPatch {
+                    wheel: WheelId::FR,
+                    v_long: 7. * sign,
+                    ..a
+                };
+                let low = ContactPatch { mu_long: 0.25, ..a };
+                let run = |diff: Differential, mut pair: [ContactPatch; 2]| {
+                    let mut rotors = [Rotor::default(); 4];
+                    let f = solve_axle(&ctx, &input, &mut pair, [0.3; 4], &mut rotors, diff);
+                    let j = |i: usize| f.impulses[i].impulse[2] * sign / ctx.dt;
+                    (j(0), j(1), rotors[0].slip_speed(0.3).abs())
+                };
+                assert_eq!(run(lsd, [a, b]), run(Differential::Open, [a, b]));
+                let open = run(Differential::Open, [low, b]);
+                let limited = run(lsd, [low, b]);
+                assert!((limited.1 - 2500.).abs() < 0.01);
+                assert!((limited.0 - open.0).abs() < 0.01 && limited.1 > open.1);
+                if !tcs_enabled {
+                    assert!(limited.2 < open.2);
+                    assert!(
+                        (limited.0 + limited.1 + limited.2 * 12. / ctx.dt - 4000.).abs() < 0.01
+                    );
+                }
+                assert_eq!(run(lsd, [b, low]).0, limited.1);
+                let air = ContactPatch {
+                    grounded: false,
+                    ..b
+                };
+                assert_eq!(
+                    lsd.drive(&ctx, &input, &[low, air], [0.3; 4], &[Rotor::default(); 4]),
+                    [None; 4]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn split_grip_keeps_angular_momentum_local_and_releases_it_once() {
         use crate::tire::{rotation::Rotor, solve::solve_rotating};
         let mut ctx = context();
