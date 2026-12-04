@@ -4,6 +4,7 @@ pub mod anti_roll;
 pub mod brush_lite;
 pub mod kinematics;
 pub mod longitudinal;
+pub mod rotation;
 pub mod solve;
 pub mod state;
 pub mod steering;

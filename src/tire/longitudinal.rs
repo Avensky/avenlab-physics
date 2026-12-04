@@ -212,6 +212,96 @@ mod tests {
     }
 
     #[test]
+    fn split_grip_keeps_angular_momentum_local_and_releases_it_once() {
+        use crate::tire::{rotation::Rotor, solve::solve_rotating};
+        let mut ctx = context();
+        ctx.engine_force = 4000.;
+        let mut rotors = [Rotor::default(); 4];
+        let drive = ControlInput {
+            throttle: 1.,
+            ..Default::default()
+        };
+        let low = ContactPatch {
+            drive: true,
+            brake: 0.,
+            mu_long: 0.2,
+            ..patch(4.)
+        };
+        let mut contacts = [
+            low,
+            ContactPatch {
+                wheel: WheelId::FR,
+                mu_long: 1.,
+                ..low
+            },
+        ];
+        let run = |ctx: &SolveContext,
+                   input: &ControlInput,
+                   contacts: &mut [ContactPatch],
+                   rotors: &mut [Rotor; 4]| {
+            solve_rotating(ctx, input, contacts, [0.3; 4], rotors).impulses[0].impulse[2]
+        };
+        let delivered = run(&ctx, &drive, &mut contacts, &mut rotors);
+        let stored = rotors[low.wheel.index()].slip_speed(0.3) * 12.;
+        assert!(stored > 0. && (stored + delivered - 2000. * ctx.dt).abs() < 0.001);
+        assert_eq!(rotors[WheelId::FR.index()].slip_speed(0.3), 0.);
+        contacts[0].mu_long = 1.;
+        let returned = run(&ctx, &ControlInput::default(), &mut contacts, &mut rotors);
+        assert!((returned - stored).abs() < 0.001);
+        assert_eq!(
+            run(&ctx, &ControlInput::default(), &mut contacts, &mut rotors),
+            0.
+        );
+        contacts[0] = low;
+        let reverse = ControlInput {
+            throttle: -1.,
+            ..drive
+        };
+        run(&ctx, &reverse, &mut contacts, &mut rotors);
+        assert!(rotors[low.wheel.index()].slip_speed(0.3) < 0.);
+        solve_rotating(&ctx, &drive, &mut [], [0.3; 4], &mut rotors);
+        assert_eq!(rotors[low.wheel.index()].slip_speed(0.3), 0.);
+        ctx.tcs_enabled = true;
+        run(&ctx, &drive, &mut contacts, &mut rotors);
+        assert_eq!(rotors[low.wheel.index()].slip_speed(0.3), 0.);
+    }
+
+    #[test]
+    fn overspeed_reaches_equilibrium_and_braking_clears_spin() {
+        use crate::tire::{rotation::Rotor, solve::solve_rotating};
+        for hz in [60., 120., 240.] {
+            let ctx = SolveContext {
+                dt: 1. / hz,
+                engine_force: 4800.,
+                ..context()
+            };
+            let mut rotors = [Rotor::default(); 4];
+            let mut p = [ContactPatch {
+                drive: true,
+                brake: 0.,
+                normal_force: 2000.,
+                mu_long: 1.,
+                ..patch(5.)
+            }];
+            let drive = ControlInput {
+                throttle: 1.,
+                ..Default::default()
+            };
+            for _ in 0..hz as usize {
+                solve_rotating(&ctx, &drive, &mut p, [0.32; 4], &mut rotors);
+            }
+            // 2400 N at rolling speed falls to the 2000 N budget at 1.6 m/s excess.
+            assert!((rotors[0].slip_speed(0.32) - 1.6).abs() < 0.01);
+            let stop = ControlInput {
+                brake: 1.,
+                ..Default::default()
+            };
+            solve_rotating(&ctx, &stop, &mut p, [0.32; 4], &mut rotors);
+            assert_eq!(rotors[0].slip_speed(0.32), 0.);
+        }
+    }
+
+    #[test]
     fn braking_opposes_measured_motion_and_respects_actuator_strength() {
         let ctx = context();
         let ctrl = ControlInput {

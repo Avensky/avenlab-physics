@@ -82,10 +82,17 @@ Pass the magnitude of downward gravity in m/s². Apply the returned world force 
   ambient temperature. At constant modeled volume, absolute pressure scales with
   Kelvin temperature. The model reports degrees Celsius and gauge PSI, with a
   reference fill of 32 PSI at 25 °C. Temperature and pressure scale tire grip.
-- Grounded wheel RPM in this model follows chassis motion. The ABS and traction
-  controls use force demand and available contact grip. The raycast tire model
-  approximates real tire behavior and does not integrate separate wheel rotational
-  inertia.
+- Version 0.1.4 adds optional driven-wheel inertia. Pass the four radii and
+  persistent `tire::rotation::Rotor` values to `tire::solve::solve_rotating`.
+  Add each rotor's signed slip speed to road speed before dividing by radius.
+  Excess drive impulse accumulates after the combined friction limit and can
+  return through that same limit on lift. This simplified model uses a 12 kg
+  equivalent rotating mass. To approximate torque falloff above rolling RPM,
+  available drive halves at 8 m/s of excess tread speed. Excess speed caps
+  at 35 m/s. Contact loss,
+  braking and active TCS mode discard stored excess. ABS and TCS still use
+  force demand. The original `solve_step` retains its rolling constraint.
+  This model has no coupling between wheels or differential tuning.
 
 ## First release scope
 

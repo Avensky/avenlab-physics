@@ -7,8 +7,11 @@
 
 use crate::tire::brush_lite::{BrushLiteConfig, solve_brush_lite};
 use crate::tire::longitudinal::solve_longitudinal;
+use crate::tire::rotation::Rotor;
 use crate::tire::state::update_tire_state;
-use crate::tire::types::{ContactPatch, ControlInput, Impulse, SolveContext, v_dot, v_mag, v_scale};
+use crate::tire::types::{
+    ContactPatch, ControlInput, Impulse, SolveContext, v_dot, v_mag, v_scale,
+};
 
 // Reserved experiment; not instantiated or consumed by the active solve.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +43,19 @@ pub fn solve_step(
     ctrl: &ControlInput,
     contacts: &mut [ContactPatch],
 ) -> TireForces {
+    solve_rotating(ctx, ctrl, contacts, [0.; 4], &mut [Rotor::default(); 4])
+}
+
+/// Opt in to driven-wheel inertia by retaining rotors across substeps.
+/// Radius and rotor arrays use WheelId::index order. A zero radius opts out.
+pub fn solve_rotating(
+    ctx: &SolveContext,
+    ctrl: &ControlInput,
+    contacts: &mut [ContactPatch],
+    radii: [f32; 4],
+    rotors: &mut [Rotor; 4],
+) -> TireForces {
+    let previous = std::mem::take(rotors);
     let mut impulses = Vec::with_capacity(contacts.len());
 
     let brush_cfg = BrushLiteConfig::default();
@@ -62,7 +78,23 @@ pub fn solve_step(
         };
 
         // Longitudinal impulse (engine + brake)
-        let long = solve_longitudinal(ctx, ctrl, patch, brake_share);
+        let i = patch.wheel.index();
+        let request = previous[i].request(radii[i], ctx, ctrl, patch);
+        let long = if let Some(j) = request {
+            // Feed the stored impulse through the same contact limits once.
+            let wheel_ctx = SolveContext {
+                engine_force: j.abs() / ctx.dt,
+                driven_wheels: 1.,
+                ..*ctx
+            };
+            let input = ControlInput {
+                throttle: j.signum(),
+                ..*ctrl
+            };
+            solve_longitudinal(&wheel_ctx, &input, patch, brake_share)
+        } else {
+            solve_longitudinal(ctx, ctrl, patch, brake_share)
+        };
 
         // Lateral impulse (brush model)
         let lat = solve_brush_lite(&brush_cfg, ctx, ctrl, patch);
@@ -94,6 +126,9 @@ pub fn solve_step(
         let new_state = update_tire_state(patch.tire_state, nx, ny, ctrl.brake, patch.speed_planar);
 
         patch.tire_state = new_state;
+        if let Some(j) = request {
+            rotors[i] = Rotor::resolve(j, v_dot(long.impulse, patch.forward) * scale, radii[i]);
+        }
 
         let combined = std::array::from_fn(|axis| long.impulse[axis] + lat[axis]);
         impulses.push(Impulse {
