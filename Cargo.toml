@@ -1,6 +1,6 @@
 [package]
 name = "avenlab-physics"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "Vehicle dynamics and wheel-load telemetry for Rapier simulations"
 readme = "README.md"
