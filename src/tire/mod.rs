@@ -2,6 +2,7 @@
 
 pub mod anti_roll;
 pub mod brush_lite;
+pub mod differential;
 pub mod kinematics;
 pub mod longitudinal;
 pub mod rotation;
