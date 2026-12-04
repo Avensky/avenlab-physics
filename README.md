@@ -106,8 +106,8 @@ never trigger transfer. The final combined friction ellipse still applies.
 
 This is a simplified powered differential for matched radii on each axle.
 Missing or lightly loaded partners, braking and handbrake inputs use the
-independent path. There is no coast lock, airborne traction assist, center
-differential or clutch wear. Per-wheel TCS still limits delivered force.
+independent path. There is no coast lock, airborne traction assist
+or clutch wear. Per-wheel TCS still limits delivered force.
 Use `cargo test --offline axle_bias` after fetching dependencies to reproduce
 the split-grip, contact ordering, reverse and cornering checks.
 
@@ -121,3 +121,12 @@ flight dynamics are separate additions.
 Before publishing, choose a license for the engine source, add the public
 repository and author credit, and inspect the exact files with
 `cargo package --list`.
+
+## All-wheel drive (0.1.6)
+
+Use `Differential::AllWheel` with four driven wheels of equal radius. The center
+starts at 50/50. A center_lock of 0.5 permits up to 25/75 in either direction
+under power when both tires on one axle lack grip and both opposite tires
+have capacity. Shaft overspeed can still reduce delivered drive. Each axle
+then applies its own limited slip. This is passive torque bias, with no rigid
+speed lock. Run `cargo test center_bias` for the transfer limits.

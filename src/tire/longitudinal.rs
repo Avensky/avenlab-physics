@@ -212,6 +212,57 @@ mod tests {
     }
 
     #[test]
+    fn center_bias_is_bounded_reversible_and_requires_support() {
+        use crate::tire::{differential::Differential, rotation::Rotor};
+        let diff = Differential::AllWheel {
+            preload_nm: 60.,
+            power_lock: 0.4,
+            center_lock: 0.5,
+        };
+        for tcs_enabled in [false, true] {
+            let ctx = SolveContext {
+                engine_force: 4000.,
+                driven_wheels: 4.,
+                tcs_enabled,
+                ..context()
+            };
+            for throttle in [-1., 1.] {
+                let input = ControlInput {
+                    throttle,
+                    ..Default::default()
+                };
+                let mut wheels =
+                    [WheelId::FL, WheelId::FR, WheelId::RL, WheelId::RR].map(|wheel| {
+                        ContactPatch {
+                            wheel,
+                            drive: true,
+                            normal_force: 4000.,
+                            mu_long: if wheel.is_front() { 0.08 } else { 1. },
+                            ..patch(5.)
+                        }
+                    });
+                let run = |w: &[ContactPatch]| {
+                    diff.drive(&ctx, &input, w, [0.35; 4], &[Rotor::default(); 4])
+                        .map(|f| f.map(|v| v * throttle))
+                };
+                assert_eq!(
+                    run(&wheels),
+                    [Some(500.), Some(500.), Some(1500.), Some(1500.)]
+                );
+                wheels.reverse();
+                assert_eq!(run(&wheels[..3]), [None, None, Some(1000.), Some(1000.)]);
+                for w in &mut wheels {
+                    w.mu_long = if w.wheel.is_front() { 1. } else { 0.08 };
+                }
+                assert_eq!(
+                    run(&wheels),
+                    [Some(1500.), Some(1500.), Some(500.), Some(500.)]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn axle_bias_preserves_drive_and_free_cornering_in_both_directions() {
         use crate::tire::{differential::Differential, rotation::Rotor, solve::solve_axle};
         let lsd = Differential::LimitedSlip {
