@@ -75,6 +75,20 @@ pub fn solve_axle(
     rotors: &mut [Rotor; 4],
     differential: Differential,
 ) -> TireForces {
+    solve_axle_with_drag(ctx, ctrl, contacts, radii, rotors, differential, 0.)
+}
+
+/// Total engine braking in newtons, shared by the driven wheels. Keep the
+/// coast impulse separate from rotor wind-up and within the tire grip budget.
+pub fn solve_axle_with_drag(
+    ctx: &SolveContext,
+    ctrl: &ControlInput,
+    contacts: &mut [ContactPatch],
+    radii: [f32; 4],
+    rotors: &mut [Rotor; 4],
+    differential: Differential,
+    drag_n: f32,
+) -> TireForces {
     let previous = std::mem::take(rotors);
     let drive = differential.drive(ctx, ctrl, contacts, radii, &previous);
     let mut impulses = Vec::with_capacity(contacts.len());
@@ -143,7 +157,15 @@ pub fn solve_axle(
 
         // Measure demand in the same 3D road frame used to apply it. Flattening
         // this axis to XZ undercounts uphill demand and changes ABS/TCS/grip.
-        let jx = v_dot(long.impulse, patch.forward).abs();
+        let coast = if patch.drive && ctrl.throttle.abs() < 0.001
+            && ctrl.brake == 0. && ctrl.handbrake == 0.
+        {
+            -patch.v_long.signum() * (drag_n.max(0.) * ctx.dt / ctx.driven_wheels.max(1.))
+                .min(patch.v_long.abs() * ctx.mass * 0.25)
+        } else {
+            0.
+        };
+        let jx = (v_dot(long.impulse, patch.forward) + coast).abs();
         let nx = jx / jx_cap;
 
         // lateral is fine as magnitude (since lat is aligned with side already)
@@ -163,7 +185,7 @@ pub fn solve_axle(
             rotors[i] = Rotor::resolve(j, v_dot(long.impulse, patch.forward) * scale, radii[i]);
         }
 
-        let combined = std::array::from_fn(|axis| long.impulse[axis] + lat[axis]);
+        let combined = std::array::from_fn(|axis| long.impulse[axis] + coast * patch.forward[axis] + lat[axis]);
         impulses.push(Impulse {
             impulse: v_scale(combined, scale),
             at_point: Some(patch.hit_point),

@@ -130,3 +130,16 @@ under power when both tires on one axle lack grip and both opposite tires
 have capacity. Shaft overspeed can still reduce delivered drive. Each axle
 then applies its own limited slip. This is passive torque bias, with no rigid
 speed lock. Run `cargo test center_bias` for the transfer limits.
+
+### Road transmissions (0.1.7)
+
+Use `advance_with_road` with `Some(RoadDrive)` for a fixed final drive.
+Supply signed driven tire surface speed in m/s (including rotor slip), the
+forward unit tangent's vertical component (positive uphill), transfer case
+reduction (1 in high range) and shift time in seconds. Keep chassis speed in
+Demand for direction changes. The automatic schedules on load and slope,
+with a torque interruption, kickdown protection and a rev limiter.
+Engine force remains calibrated at first gear in high range. Call
+`solve_axle_with_drag` with total coast force in newtons for driven-wheel
+engine braking inside the friction ellipse. Existing entry points retain
+the speed-calibrated transmission and zero engine drag.
