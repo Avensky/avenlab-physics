@@ -99,6 +99,16 @@ impl Default for DrivetrainConfig {
     }
 }
 
+/// Additional inputs for road cars. The axle speed includes driven tire slip.
+/// Grade is the signed vertical component of the supported forward tangent.
+#[derive(Clone, Copy, Debug)]
+pub struct RoadDrive {
+    pub axle_speed: f32,
+    pub grade: f32,
+    pub reduction: f32,
+    pub shift_seconds: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Drivetrain {
     pub manual_gear: Option<i32>,
@@ -118,6 +128,7 @@ pub struct Drivetrain {
     last_engine_request: bool,
     start_remaining_s: f32,
     shift_remaining_s: f32,
+    cut_s: f32,
     impact_cooldown_s: f32,
 }
 #[derive(Clone, Copy)]
@@ -148,6 +159,7 @@ impl Drivetrain {
             last_engine_request: true,
             start_remaining_s: 0.0,
             shift_remaining_s: 0.0,
+            cut_s: 0.0,
             impact_cooldown_s: 0.0,
         }
     }
@@ -169,6 +181,17 @@ impl Drivetrain {
         modifiers: DriveModifiers,
         dt: f32,
     ) -> f32 {
+        self.advance_with_road(config, demand, modifiers, dt, None)
+    }
+
+    pub fn advance_with_road(
+        &mut self,
+        config: DrivetrainConfig,
+        demand: Demand,
+        modifiers: DriveModifiers,
+        dt: f32,
+        road: Option<RoadDrive>,
+    ) -> f32 {
         if !dt.is_finite() || dt <= 0.0 || dt > 0.1 {
             return 0.0;
         }
@@ -186,7 +209,8 @@ impl Drivetrain {
             .manual_gear
             .map(|gear| gear.signum() as f32 * requested_throttle.max(0.0))
             .unwrap_or(requested_throttle);
-        if throttle.abs() > 0.05 {
+        self.cut_s = (self.cut_s - dt).max(0.);
+        if throttle.abs() > 0.05 || (road.is_some() && speed.abs() > 1.) {
             self.shift_remaining_s = (self.shift_remaining_s - dt).max(0.0);
         }
         self.impact_cooldown_s = (self.impact_cooldown_s - dt).max(0.0);
@@ -238,7 +262,10 @@ impl Drivetrain {
 
         // Kinematic automatic driveline: wheel angular speed * actual ratios.
         // Healthy base traction remains the existing tire-solver calibration.
-        let wheel_rpm = speed.abs() / demand.wheel_radius.max(0.05) * 60.0 / std::f32::consts::TAU;
+        let axle = road
+            .filter(|r| r.axle_speed.is_finite())
+            .map_or(speed, |r| r.axle_speed);
+        let wheel_rpm = axle.abs() / demand.wheel_radius.max(0.05) * 60.0 / std::f32::consts::TAU;
         let gear_ratio = |gear: i32| {
             if gear < 0 {
                 3.3
@@ -257,30 +284,50 @@ impl Drivetrain {
             0.0
         };
         let adjusted_speed = demand.top_speed * (1.0 + auxiliary * modifiers.top_speed_gain);
-        let final_drive = config.effective_final_drive(demand.wheel_radius, adjusted_speed);
+        let reduction = road.map_or(1., |r| r.reduction.clamp(1., 3.));
+        let final_drive = if road.is_some() {
+            config.final_drive * reduction
+        } else {
+            config.effective_final_drive(demand.wheel_radius, adjusted_speed)
+        };
         let coupled = wheel_rpm * gear_ratio(self.gear) * final_drive;
         let loaded = throttle.abs() > 0.05;
+        let old_gear = self.gear;
+        let shift = road.map_or(0., |r| r.shift_seconds.clamp(0.08, 0.4));
+        let grade = road.map_or(0., |r| r.grade.clamp(-0.3, 0.3));
+        let effort = (throttle.abs() + grade.max(0.) * 2.5).min(1.);
+        let up = if road.is_none() {
+            0.90
+        } else {
+            (0.34 + 0.56 * effort + (-grade).max(0.) * 1.4).min(0.92)
+        } * config.redline_rpm;
         if self.manual_gear.is_none()
             && self.running
             && self.gear > 0
-            && loaded
+            && (loaded || (road.is_some() && speed > 1.))
             && self.shift_remaining_s <= 0.0
         {
-            if coupled > config.redline_rpm * 0.90 && self.gear < 6 {
-                while self.gear < 6
-                    && wheel_rpm * gear_ratio(self.gear) * final_drive > config.redline_rpm * 0.90
-                {
+            if coupled > up && self.gear < 6 {
+                while self.gear < 6 && wheel_rpm * gear_ratio(self.gear) * final_drive > up {
                     self.gear += 1;
                 }
                 self.shift_remaining_s = 0.35;
             } else {
-                let floor = config.idle_rpm * 2.2
-                    + (throttle.abs() - 0.3).max(0.0) * config.redline_rpm * 0.25;
+                let floor = if road.is_some() {
+                    // Keep a gap between upshift and kickdown after a ratio change.
+                    (config.idle_rpm * 1.2
+                        + config.redline_rpm * effort * 0.29
+                        + (-grade).max(0.) * config.redline_rpm * 0.9)
+                        .min(up * 0.68)
+                } else {
+                    config.idle_rpm * 2.2
+                        + (throttle.abs() - 0.3).max(0.0) * config.redline_rpm * 0.25
+                };
                 if self.gear > 1 && coupled < floor {
                     let mut chosen = self.gear;
                     for candidate in (1..self.gear).rev() {
                         let rpm = wheel_rpm * gear_ratio(candidate) * final_drive;
-                        if rpm < config.redline_rpm * 0.85 {
+                        if rpm < (config.redline_rpm * 0.85).min(up * 0.95) {
                             chosen = candidate;
                             if rpm >= floor {
                                 break;
@@ -294,14 +341,26 @@ impl Drivetrain {
                 }
             }
         }
+        if road.is_some() && old_gear != self.gear {
+            self.cut_s = shift;
+            self.shift_remaining_s = shift + 0.22;
+        }
+        let transfer = if self.cut_s > 0. && shift > 0. {
+            1. - 0.65 * (self.cut_s / shift).min(1.)
+        } else {
+            1.
+        };
         let selected_ratio = gear_ratio(self.gear);
         let ratio = selected_ratio * final_drive;
         let coupled = wheel_rpm * ratio;
         let limiter = (1.0
             - (coupled - config.redline_rpm) / (config.max_rpm - config.redline_rpm).max(100.0))
         .clamp(0.0, 1.0);
-        self.drive_ratio_multiplier =
-            selected_ratio / config.gear_ratios[0] * config.torque_factor(self.rpm) * limiter;
+        self.drive_ratio_multiplier = selected_ratio / config.gear_ratios[0]
+            * config.torque_factor(self.rpm)
+            * limiter
+            * reduction
+            * transfer;
         let launch_rpm = config.idle_rpm
             + self.drive_throttle.abs()
                 * config.idle_rpm
@@ -463,5 +522,67 @@ impl Default for DriveModifiers {
             fuel_load_scale: 1.0,
             heating_load_scale: 1.0,
         }
+    }
+}
+
+#[cfg(test)]
+mod road_tests {
+    use super::*;
+
+    fn run(throttle: f32, grade: f32, gear: Option<i32>, axle: f32, reduction: f32) -> Drivetrain {
+        let config = DrivetrainConfig::ROAD_CAR;
+        let mut p = Drivetrain::new(config);
+        p.manual_gear = gear;
+        let mut last = 0;
+        for step in 0..480 {
+            p.advance_with_road(
+                config,
+                Demand {
+                    throttle,
+                    longitudinal_speed: 20.,
+                    wheel_radius: 0.33,
+                    engine_force: 10000.,
+                    top_speed: 62.,
+                },
+                DriveModifiers::default(),
+                1. / 120.,
+                Some(RoadDrive {
+                    axle_speed: axle,
+                    grade,
+                    reduction,
+                    shift_seconds: 0.2,
+                }),
+            );
+            if step > 360 {
+                assert_eq!(last, p.gear);
+            }
+            last = p.gear;
+        }
+        p
+    }
+    #[test]
+    fn cruise_climb_kickdown_and_overrun() {
+        let easy = run(0.2, 0., None, 20., 1.);
+        let climb = run(0.2, 0.2, None, 20., 1.);
+        let passing = run(1., 0., None, 20., 1.);
+        let coast = run(0., 0., None, 20., 1.);
+        println!(
+            "cruise, climb, pass, coast {:?}",
+            [easy.clone(), climb.clone(), passing.clone(), coast.clone()].map(|p| (p.gear, p.rpm))
+        );
+        assert!(easy.gear > climb.gear && easy.gear > passing.gear && coast.rpm < 3000.);
+        assert!(climb.drive_ratio_multiplier > easy.drive_ratio_multiplier);
+    }
+    #[test]
+    fn rpm_tracks_driven_shaft_and_reduction() {
+        let a = run(0.4, 0., Some(4), 15., 1.);
+        let b = run(0.4, 0., Some(4), 20., 1.);
+        let low = run(0.4, 0., Some(4), 15., 1.8);
+        assert!((b.rpm / a.rpm - 20. / 15.).abs() < 0.001);
+        assert!(
+            (low.rpm / a.rpm - 1.8).abs() < 0.001
+                && low.drive_ratio_multiplier > a.drive_ratio_multiplier
+        );
+        assert!(run(0.4, 0., Some(3), 15., 1.).rpm > a.rpm);
     }
 }
