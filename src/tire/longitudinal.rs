@@ -97,8 +97,11 @@ pub fn solve_longitudinal(
         // Contact-point velocity already includes angular motion.
         let v_long_eff = patch.v_long;
 
-        // Deadband prevents jitter at rest
-        if v_long_eff.abs() > 0.15 {
+        // Let full service braking reach the server's <0.08 m/s hold.
+        // Overlap for wheel vs chassis velocity, keeping a rest deadband.
+        let full_service = ctrl.brake == 1.0 && ctrl.throttle == 0.0 && ctrl.handbrake == 0.0;
+        let deadband = if full_service { 0.04 } else { 0.15 };
+        if v_long_eff.abs() > deadband {
             // Desired impulse to cancel longitudinal slip
             // This solver approximates each wheel's effective mass as mass / 4.
             let j_desired = -v_long_eff * ctx.mass * 0.25;
@@ -410,6 +413,37 @@ mod tests {
             };
             solve_rotating(&ctx, &stop, &mut p, [0.32; 4], &mut rotors);
             assert_eq!(rotors[0].slip_speed(0.32), 0.);
+        }
+    }
+
+    #[test]
+    fn full_service_reaches_hold_from_either_direction() {
+        for abs_enabled in [false, true] {
+            let ctx = SolveContext { abs_enabled, ..context() };
+            let full = ControlInput { brake: 1., ..Default::default() };
+            for sign in [-1., 1.] {
+                for speed in [0.05, 0.08, 0.109, 0.15, 0.151] {
+                    for wheel in [WheelId::FL, WheelId::RR] {
+                        let v = speed * sign;
+                        let mut contact = ContactPatch { wheel, ..patch(v) };
+                        let share = if wheel.is_front() { 0.33 } else { 0.17 };
+                        let j = solve_longitudinal(&ctx, &full, &contact, share).impulse[2];
+                        assert!(j * v < 0., "no opposing force at {v}");
+                        assert!(j.abs() <= (ctx.brake_force * share * ctx.dt)
+                            .min(contact.mu_long * contact.normal_force * ctx.dt)
+                            .min(ctx.mass * 0.25 * speed) + 1e-5);
+                        contact.grounded = false;
+                        assert_eq!(solve_longitudinal(&ctx, &full, &contact, share).impulse, [0.; 3]);
+                    }
+                }
+                for (speed, brake, throttle, handbrake) in [
+                    (0., 1., 0., 0.), (0.04, 1., 0., 0.), (0.11, 0., 0., 0.),
+                    (0.11, 0.9, 0., 0.), (0.11, 1., 0.2, 0.), (0.11, 1., 0., 1.)
+                ] {
+                    let input = ControlInput { brake, throttle, handbrake, ..Default::default() };
+                    assert_eq!(solve_longitudinal(&ctx, &input, &patch(speed * sign), 0.33).impulse, [0.; 3]);
+                }
+            }
         }
     }
 
